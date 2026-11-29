@@ -17,6 +17,7 @@ import { IMGSEARCH_PY } from "./sandboxAssets/imgsearch.js";
 import { BUILTIN_SKILLS } from "./builtinSkills.js";
 import { NOTES_PAGE_SIZE } from "./config.js";
 import { escapeHtml, safeJsonParse, base64ToUtf8Text } from "./util.js";
+import { handlePanelApi } from "./panelApi.js";
 
 export { AgentDO };
 
@@ -114,6 +115,10 @@ export default {
         return new Response(JSON.stringify({ setWebhook: await setResp.json(), webhookInfo: info }, null, 2), {
           headers: { "content-type": "application/json" },
         });
+      }
+
+      if (url.pathname.startsWith("/admin/api/")) {
+        return await handlePanelApi(request, env, getStub);
       }
 
       return new Response("Not found", { status: 404 });

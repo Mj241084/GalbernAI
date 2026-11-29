@@ -8,7 +8,8 @@ import { AgentDO } from "../src/agentDO.js";
 import { renderPlanHtml } from "../src/planView.js";
 import { markdownToTelegramHtml, splitIntoChunks, sendMarkdown, sendRichMediaGallery } from "../src/telegram.js";
 import { publishPlanMessage } from "../src/tools/plan.js";
-import { formatHumanDateTime, formatMessageTimestamp, formatNumberedLines, applySafePatches } from "../src/util.js";
+import { formatHumanDateTime, formatMessageTimestamp, formatNumberedLines, applySafePatches, getDayWindow } from "../src/util.js";
+import { handlePanelApi } from "../src/panelApi.js";
 import { buildHistoryMessages, buildSystemPrompt, compressSandboxResult, runAgentTurnLocked } from "../src/agentLoop.js";
 import { execute as executeNotesTool } from "../src/tools/notes.js";
 import { execute as executeMemoryTool } from "../src/tools/memory.js";
@@ -738,6 +739,170 @@ async function runTests() {
     assert(upsertedVectors.length === 1 && upsertedVectors[0].metadata.covers_from_day === "2020-01-04", "Vectorize metadata records window start day");
   } catch (err) {
     console.error("Test 13 failed:", err);
+    failed++;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Test 14: Panel - DO methods (cascade delete, edits, warnings, totals) + API
+  // ---------------------------------------------------------------------------
+  try {
+    console.log("\n--- Test 14: Panel history editing & API ---");
+    const day = getDayWindow();
+    const fresh = () => {
+      const db = new DatabaseSync(":memory:");
+      const ctx = { storage: { sql: new MockSql(db) }, blockConcurrencyWhile: async (fn) => await fn() };
+      return new AgentDO(ctx, {});
+    };
+    // ids: 1 user, 2 assistant(c1,c2), 3 tool c1, 4 tool c2, 5 assistant text
+    const seed = (agent) => {
+      agent.appendMessage({ dayWindow: day, role: "user", content: "سلام" });
+      agent.appendMessage({
+        dayWindow: day, role: "assistant", content: "",
+        toolCalls: [
+          { id: "c1", type: "function", function: { name: "web_search", arguments: '{"query":"a","report_message":"x"}' } },
+          { id: "c2", type: "function", function: { name: "list_notes", arguments: "{}" } },
+        ],
+      });
+      agent.appendMessage({ dayWindow: day, role: "tool", toolCallId: "c1", toolName: "web_search", content: '{"ok":true}' });
+      agent.appendMessage({ dayWindow: day, role: "tool", toolCallId: "c2", toolName: "list_notes", content: '{"ok":true}' });
+      agent.appendMessage({ dayWindow: day, role: "assistant", content: "نتیجه" });
+      return agent;
+    };
+    const ids = (agent) => agent.listMessagesForPanel().rows.map((r) => r.id);
+
+    // listing, totals, no warnings on a healthy history
+    let a = seed(fresh());
+    let listing = a.listMessagesForPanel();
+    assert(listing.rows.length === 5 && listing.warnings.length === 0, "healthy history: 5 rows, 0 warnings");
+    assert(listing.totals.rows === 5 && listing.totals.chars > 0 && listing.rows.every((r) => r.in_window), "totals computed over in-window rows");
+    const userRow = listing.rows[0];
+    assert(userRow.chars === formatMessageTimestamp(userRow.ts).length + 1 + "سلام".length, "user chars include the timestamp prefix exactly like buildHistoryMessages");
+
+    // cascade: deleting the assistant tool-calling row removes its tool rows
+    a = seed(fresh());
+    let del = a.deleteMessages([2]);
+    assert(JSON.stringify(ids(a)) === "[1,5]" && del.deleted.length === 3, "deleting assistant row also deletes its tool results");
+
+    // cascade: deleting a tool row strips its call; then the empty assistant row disappears
+    a = seed(fresh());
+    del = a.deleteMessages([3]);
+    let asst = a.listMessagesForPanel().rows.find((r) => r.id === 2);
+    assert(asst && asst.tool_calls.length === 1 && asst.tool_calls[0].id === "c2" && del.stripped.includes(2), "deleting a tool row strips only its call from the assistant row");
+    assert(a.listMessagesForPanel().warnings.length === 0, "no warnings after stripping");
+    a.deleteMessages([4]);
+    assert(JSON.stringify(ids(a)) === "[1,5]", "assistant row removed once it has no text and no calls");
+
+    // batch: deleting all tool rows at once, and a user row alone
+    a = seed(fresh());
+    a.deleteMessages([3, 4]);
+    assert(JSON.stringify(ids(a)) === "[1,5]", "batch delete of all tool rows removes the now-empty assistant row");
+    a = seed(fresh());
+    a.deleteMessages([1]);
+    assert(ids(a).length === 4 && a.listMessagesForPanel().warnings.length === 0, "deleting a user row leaves the tool pairing intact");
+
+    // invalid input
+    let threw = false;
+    try { a.deleteMessages([]); } catch { threw = true; }
+    assert(threw, "deleteMessages([]) throws");
+
+    // content edit
+    a = seed(fresh());
+    a.updateMessageContent(1, "جدید");
+    assert(a.listMessagesForPanel().rows[0].content === "جدید", "updateMessageContent persists");
+    threw = false; try { a.updateMessageContent(1, 5); } catch { threw = true; }
+    assert(threw, "non-string content rejected");
+    threw = false; try { a.updateMessageContent(1, "x".repeat(200_001)); } catch { threw = true; }
+    assert(threw, "oversize content rejected");
+    threw = false; try { a.updateMessageContent(999, "x"); } catch { threw = true; }
+    assert(threw, "unknown id rejected");
+
+    // tool-call arguments edit
+    a.updateToolCallArguments(2, "c1", '{ "query": "b" }');
+    const c1 = a.listMessagesForPanel().rows.find((r) => r.id === 2).tool_calls.find((c) => c.id === "c1");
+    assert(c1.function.arguments === '{"query":"b"}' && c1.id === "c1", "arguments saved minified, call id untouched");
+    for (const [label, call, fn] of [
+      ["invalid JSON", "c1", () => a.updateToolCallArguments(2, "c1", "{oops")],
+      ["array JSON", "c1", () => a.updateToolCallArguments(2, "c1", "[1]")],
+      ["unknown call id", "zz", () => a.updateToolCallArguments(2, "zz", "{}")],
+      ["non-assistant row", "c1", () => a.updateToolCallArguments(1, "c1", "{}")],
+    ]) {
+      let t = false; try { fn(); } catch { t = true; }
+      assert(t, `updateToolCallArguments rejects ${label}`);
+    }
+
+    // media removal
+    a = fresh();
+    a.appendMessage({ dayWindow: day, role: "user", content: "", mediaRefs: [{ fileId: "f1", kind: "image" }, { fileId: "f2", kind: "image" }] });
+    assert(a.listMessagesForPanel().totals.media === 2, "media counted in totals");
+    a.removeMediaRef(1, 0);
+    assert(a.listMessagesForPanel().rows[0].media_refs.length === 1, "removeMediaRef removes one ref");
+    a.removeMediaRef(1, 0);
+    assert(a.listMessagesForPanel().rows[0].media_refs === null, "last ref removed -> media_refs NULL");
+    threw = false; try { a.removeMediaRef(1, 0); } catch { threw = true; }
+    assert(threw, "removeMediaRef out of range throws");
+
+    // warnings
+    a = fresh();
+    a.appendMessage({ dayWindow: day, role: "tool", toolCallId: "zzz", toolName: "x", content: "{}" });
+    a.appendMessage({ dayWindow: day, role: "assistant", content: "", toolCalls: [{ id: "q1", type: "function", function: { name: "n", arguments: "{}" } }] });
+    const kinds = a.listMessagesForPanel().warnings.map((w) => w.kind).sort();
+    assert(kinds.join() === "call_without_result,orphan_tool_result", "orphan result and call-without-result both reported");
+
+    // scope=all and in_window
+    a = fresh();
+    a.appendMessage({ dayWindow: "2000-01-01", role: "user", content: "قدیمی" });
+    a.appendMessage({ dayWindow: day, role: "user", content: "جدید" });
+    assert(a.listMessagesForPanel().rows.length === 1, "default scope excludes rows outside today/yesterday");
+    const all = a.listMessagesForPanel({ scope: "all" });
+    assert(all.rows.length === 2 && all.rows[0].in_window === false && all.totals.rows === 1, "scope=all lists everything but only counts in-window rows");
+
+    // ---- API layer ----
+    a = seed(fresh());
+    const apiEnv = { PANEL_TOKEN: "panel-test-token-0123456789abcdef" };
+    const call = (path, { method = "GET", token = apiEnv.PANEL_TOKEN, body, env = apiEnv } = {}) =>
+      handlePanelApi(
+        new Request(`https://x.test${path}`, {
+          method,
+          headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+        }),
+        env,
+        () => a
+      );
+
+    assert((await call("/admin/api/ping", { token: "" })).status === 401, "API: missing token -> 401");
+    assert((await call("/admin/api/ping", { token: "wrong" })).status === 401, "API: wrong token -> 401");
+    assert((await call("/admin/api/ping", { env: {} })).status === 503, "API: PANEL_TOKEN unset -> 503");
+    assert((await call("/admin/api/ping")).status === 200, "API: ping with valid token -> 200");
+
+    let r = await call("/admin/api/history");
+    let j = await r.json();
+    assert(r.status === 200 && j.ok && j.rows.length === 5 && j.totals && Array.isArray(j.warnings), "API: GET history shape");
+
+    r = await call("/admin/api/history/1", { method: "PATCH", body: { content: "ویرایش" } });
+    assert(r.status === 200 && a.listMessagesForPanel().rows[0].content === "ویرایش", "API: PATCH content");
+    assert((await call("/admin/api/history/1", { method: "PATCH", body: { content: 5 } })).status === 400, "API: PATCH with bad body -> 400");
+    assert((await call("/admin/api/history/1", { method: "PATCH", body: {} })).status === 400, "API: PATCH with empty body -> 400");
+    assert((await call("/admin/api/history/2", { method: "PATCH", body: { tool_call_id: "c2", arguments: '{"a": 1}' } })).status === 200, "API: PATCH tool-call arguments");
+    assert((await call("/admin/api/history/delete", { method: "POST", body: { ids: [] } })).status === 400, "API: delete with empty ids -> 400");
+
+    r = await call("/admin/api/history/2", { method: "DELETE" });
+    j = await r.json();
+    assert(r.status === 200 && j.deleted.includes(2) && j.deleted.includes(3) && j.deleted.includes(4), "API: DELETE cascades");
+
+    r = await call("/admin/api/system-prompt");
+    j = await r.json();
+    assert(r.status === 200 && j.text.includes("<clock>") && j.chars === j.text.length, "API: system-prompt returns text and char count");
+
+    assert((await call("/admin/api/media?file_id=nope")).status === 404, "API: uncached media -> 404");
+    a.setCachedMedia("f-img", "AAAA", "image/png");
+    r = await call("/admin/api/media?file_id=f-img");
+    assert(r.status === 200 && r.headers.get("content-type") === "image/png", "API: cached image served with its mime");
+    a.setCachedMedia("f-html", "AAAA", "text/html");
+    assert((await call("/admin/api/media?file_id=f-html")).status === 415, "API: non-image media rejected (415)");
+    assert((await call("/admin/api/nope")).status === 404, "API: unknown path -> 404");
+  } catch (err) {
+    console.error("Test 14 failed:", err);
     failed++;
   }
 

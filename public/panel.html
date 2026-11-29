@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>پنل تاریخچه — GalbernAI</title>
+
+  <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/github-markdown-css@5/github-markdown.min.css" rel="stylesheet">
+  <link rel="stylesheet" media="(prefers-color-scheme: light)" href="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11/styles/github.min.css">
+  <link rel="stylesheet" media="(prefers-color-scheme: dark)" href="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11/styles/github-dark.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11/highlight.min.js"></script>
+
+  <style type="text/tailwindcss">
+    @theme { --font-sans: Vazirmatn, ui-sans-serif, system-ui, sans-serif; }
+  </style>
+  <style>
+    /* رنگ‌ها عمداً با var(--color-*) ی daisyUI نوشته شده‌اند، نه کلاس رنگی Tailwind */
+    body { font-family: Vazirmatn, ui-sans-serif, system-ui, sans-serif; background: var(--color-base-200); color: var(--color-base-content); }
+    .hdr { position: sticky; top: 0; z-index: 30; background: var(--color-base-100); border-bottom: 1px solid var(--color-base-300); }
+    .t-error { color: var(--color-error); }
+    .card-user { border-inline-start: 4px solid var(--color-primary); }
+    .card-assistant { border-inline-start: 4px solid var(--color-secondary); }
+    .card-tool { border-inline-start: 4px solid var(--color-accent); }
+    .outside { opacity: .6; }
+    .tc { border: 1px dashed var(--color-base-300); border-radius: .5rem; padding: .5rem; }
+    .clamp { max-height: 20rem; overflow: hidden; position: relative; }
+    .clamp::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 3rem; pointer-events: none;
+      background: linear-gradient(to top, var(--color-base-100), transparent); }
+    .markdown-body { font-family: Vazirmatn, ui-sans-serif, system-ui, sans-serif; background: transparent; font-size: 14px; line-height: 1.8; }
+    .markdown-body pre, .markdown-body code { direction: ltr; text-align: left; unicode-bidi: plaintext; }
+    .markdown-body pre { max-height: 28rem; overflow: auto; }
+    .markdown-body table { display: block; overflow-x: auto; }
+  </style>
+</head>
+<body>
+
+<header class="hdr">
+  <div class="max-w-5xl mx-auto px-3 py-2 flex flex-wrap items-center gap-2">
+    <h1 class="font-bold text-lg">🧠 تاریخچه‌ی ارسالی به مدل</h1>
+    <div id="stats" class="flex flex-wrap gap-1 text-xs"></div>
+    <div class="flex-1"></div>
+    <button id="btnSys" class="btn btn-sm btn-ghost">📜 پرامپت سیستم</button>
+    <button id="btnRefresh" class="btn btn-sm btn-ghost">🔄 تازه‌سازی</button>
+    <button id="btnLogout" class="btn btn-sm btn-ghost">🚪 خروج</button>
+  </div>
+</header>
+
+<main class="max-w-5xl mx-auto p-3 space-y-3">
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="join" id="roleFilter">
+      <button class="btn btn-sm join-item btn-active" data-role="all">همه</button>
+      <button class="btn btn-sm join-item" data-role="user">کاربر</button>
+      <button class="btn btn-sm join-item" data-role="assistant">مدل</button>
+      <button class="btn btn-sm join-item" data-role="tool">ابزار</button>
+    </div>
+    <input id="q" class="input input-sm w-44" placeholder="جستجو…">
+    <select id="sort" class="select select-sm w-auto">
+      <option value="time">ترتیب ارسال (قدیم ← جدید)</option>
+      <option value="newest">جدیدترین اول</option>
+      <option value="size">بزرگ‌ترین اول</option>
+    </select>
+    <select id="scope" class="select select-sm w-auto">
+      <option value="window">فقط پنجره‌ی ارسال (امروز و دیروز)</option>
+      <option value="all">همه‌ی ردیف‌های ذخیره‌شده</option>
+    </select>
+    <div class="flex-1"></div>
+    <button id="btnSelVisible" class="btn btn-sm">انتخاب نمایان‌ها</button>
+    <button id="btnClearSel" class="btn btn-sm btn-ghost">لغو انتخاب</button>
+    <button id="btnDelSel" class="btn btn-sm btn-error" disabled>🗑 حذف انتخاب‌شده‌ها (۰)</button>
+  </div>
+
+  <div id="warnings"></div>
+  <div id="list" class="space-y-3"></div>
+  <div class="text-center"><button id="btnMore" class="btn btn-sm hidden"></button></div>
+</main>
+
+<!-- مودال توکن -->
+<dialog id="tokenModal" class="modal">
+  <div class="modal-box">
+    <h3 class="font-bold text-lg mb-2">🔐 ورود به پنل</h3>
+    <p class="text-sm opacity-70 mb-3">توکن دسترسی (PANEL_TOKEN) را وارد کنید. فقط در مرورگر همین دستگاه ذخیره می‌شود.</p>
+    <input id="tokenInput" type="password" dir="ltr" autocomplete="off" class="input w-full" placeholder="access token">
+    <p id="tokenErr" class="t-error text-sm mt-2" style="min-height:1.25rem"></p>
+    <div class="modal-action"><button id="tokenOk" class="btn btn-primary">ورود</button></div>
+  </div>
+</dialog>
+
+<!-- مودال پرامپت سیستم -->
+<dialog id="sysModal" class="modal">
+  <div class="modal-box max-w-4xl">
+    <div class="flex items-center justify-between mb-2">
+      <h3 class="font-bold">📜 پرامپت سیستم (فقط‌خواندنی)</h3>
+      <form method="dialog"><button class="btn btn-sm btn-ghost">✕</button></form>
+    </div>
+    <p id="sysInfo" class="text-xs opacity-70 mb-2"></p>
+    <pre id="sysText" dir="auto" class="whitespace-pre-wrap text-xs p-3 overflow-auto" style="max-height:70vh;background:var(--color-base-200);border-radius:var(--radius-box)"></pre>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<!-- مودال تصویر -->
+<dialog id="imgModal" class="modal">
+  <div class="modal-box max-w-3xl">
+    <img id="imgEl" alt="" style="max-width:100%;margin:auto">
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<div id="toasts" class="toast toast-top toast-start z-50"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var TOKEN_KEY = 'galbern_panel_token';
+  var PAGE_SIZE = 60;
+  var BT = String.fromCharCode(96); // backtick
+
+  function $(s) { return document.querySelector(s); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  var state = {
+    rows: [], warnings: [], totals: null, sysText: '', sysChars: 0,
+    role: 'all', q: '', sort: 'time', scope: 'window',
+    selected: new Set(), expanded: new Set(), editing: null,
+    limit: PAGE_SIZE, mdCache: new Map()
+  };
+
+  // ---------- token ----------
+  function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function setToken(t) { try { localStorage.setItem(TOKEN_KEY, t); } catch (e) {} }
+  function clearToken() { try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
+
+  function openTokenModal(msg) {
+    $('#tokenErr').textContent = msg || '';
+    var m = $('#tokenModal');
+    if (!m.open) m.showModal();
+    setTimeout(function () { $('#tokenInput').focus(); }, 50);
+  }
+
+  async function submitToken() {
+    var t = $('#tokenInput').value.trim();
+    if (!t) return;
+    $('#tokenErr').textContent = '';
+    try {
+      var res = await fetch('/admin/api/ping', { headers: { authorization: 'Bearer ' + t } });
+      var data = {};
+      try { data = await res.json(); } catch (e) {}
+      if (!res.ok) { $('#tokenErr').textContent = data.error || ('HTTP ' + res.status); return; }
+      setToken(t);
+      $('#tokenInput').value = '';
+      $('#tokenModal').close();
+      await refreshAll();
+    } catch (e) {
+      $('#tokenErr').textContent = 'خطای شبکه: ' + (e.message || e);
+    }
+  }
+
+  // ---------- api ----------
+  async function api(path, opts) {
+    opts = opts || {};
+    var headers = { authorization: 'Bearer ' + getToken() };
+    var body;
+    if (opts.body !== undefined) { headers['content-type'] = 'application/json'; body = JSON.stringify(opts.body); }
+    var res = await fetch(path, { method: opts.method || 'GET', headers: headers, body: body });
+    if (res.status === 401) {
+      clearToken();
+      openTokenModal('توکن نامعتبر است. دوباره وارد کنید.');
+      throw new Error('unauthorized');
+    }
+    var data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
+    return data;
+  }
+  function fail(e) { if (e && e.message !== 'unauthorized') toast(e.message || String(e), 'error'); }
+
+  function toast(msg, type) {
+    var el = document.createElement('div');
+    el.className = 'alert alert-' + (type || 'success') + ' text-sm';
+    el.textContent = msg;
+    $('#toasts').appendChild(el);
+    setTimeout(function () { el.remove(); }, 3500);
+  }
+
+  // ---------- markdown ----------
+  DOMPurify.addHook('afterSanitizeAttributes', function (node) {
+    if (node.tagName === 'A') { node.setAttribute('target', '_blank'); node.setAttribute('rel', 'noopener noreferrer'); }
+  });
+  hljs.configure({ ignoreUnescapedHTML: true });
+
+  function renderMd(key, md) {
+    var c = state.mdCache.get(key);
+    if (c && c.src === md) return c.html;
+    var raw = marked.parse(md, { gfm: true, breaks: true });
+    var html = DOMPurify.sanitize(raw, {
+      FORBID_TAGS: ['style', 'img', 'form', 'input', 'textarea', 'button', 'iframe'],
+      FORBID_ATTR: ['style']
+    });
+    state.mdCache.set(key, { src: md, html: html });
+    return html;
+  }
+
+  function postProcess(el) {
+    el.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th').forEach(function (n) { n.setAttribute('dir', 'auto'); });
+    el.querySelectorAll('pre').forEach(function (n) { n.setAttribute('dir', 'ltr'); });
+    el.querySelectorAll('pre code').forEach(function (c) { try { hljs.highlightElement(c); } catch (e) {} });
+  }
+
+  // fence longer than any backtick run inside the text, so content can never break out
+  function fence(text, lang) {
+    var ticks = 3;
+    var runs = String(text).match(new RegExp(BT + '+', 'g'));
+    if (runs) runs.forEach(function (r) { if (r.length >= ticks) ticks = r.length + 1; });
+    var f = '';
+    for (var i = 0; i < ticks; i++) f += BT;
+    return f + (lang || '') + '\n' + text + '\n' + f;
+  }
+
+  function toolResultMd(content) {
+    if (!content) return '';
+    var parsed = null;
+    try { parsed = JSON.parse(content); } catch (e) {}
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      var parts = [];
+      var rest = {};
+      Object.keys(parsed).forEach(function (k) {
+        var v = parsed[k];
+        if ((k === 'stdout' || k === 'stderr') && typeof v === 'string') {
+          if (v.trim()) parts.push('**' + k + '**\n\n' + fence(v, ''));
+        } else if (k === 'markdown' && typeof v === 'string') {
+          parts.push('**markdown**\n\n' + fence(v, 'markdown'));
+        } else {
+          rest[k] = v;
+        }
+      });
+      if (Object.keys(rest).length) parts.unshift(fence(JSON.stringify(rest, null, 2), 'json'));
+      return parts.join('\n\n');
+    }
+    return fence(content, '');
+  }
+
+  function toolCallMd(call) {
+    var fn = call.function || {};
+    var args = null;
+    try { args = JSON.parse(fn.arguments || '{}'); } catch (e) {}
+    if (!args || typeof args !== 'object') return fence(String(fn.arguments || ''), '');
+    var parts = [];
+    var rest = {};
+    Object.keys(args).forEach(function (k) {
+      var v = args[k];
+      if (k === 'code' && typeof v === 'string') parts.push(fence(v, String(args.language || '')));
+      else if (!(k === 'language' && typeof args.code === 'string')) rest[k] = v;
+    });
+    if (Object.keys(rest).length) parts.push(fence(JSON.stringify(rest, null, 2), 'json'));
+    return parts.join('\n\n') || '*(بدون آرگومان)*';
+  }
+
+  function rowMd(row) {
+    return row.role === 'tool' ? toolResultMd(row.content || '') : (row.content || '');
+  }
+
+  function prettyJson(s) { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s; } }
+
+  // ---------- view helpers ----------
+  function fmtTime(ts) {
+    try { return new Date(ts).toLocaleString('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'short', timeStyle: 'short' }); }
+    catch (e) { return String(ts); }
+  }
+  function sizeBadge(n) { return n > 8000 ? 'badge-error' : (n > 2000 ? 'badge-warning' : 'badge-ghost'); }
+  function roleMeta(r) {
+    if (r === 'user') return { label: 'کاربر', badge: 'badge-primary', card: 'card-user' };
+    if (r === 'assistant') return { label: 'مدل', badge: 'badge-secondary', card: 'card-assistant' };
+    return { label: 'ابزار', badge: 'badge-accent', card: 'card-tool' };
+  }
+  function findRow(id) { return state.rows.find(function (r) { return r.id === id; }); }
+
+  function visibleRows() {
+    var q = state.q.trim().toLowerCase();
+    var rows = state.rows.filter(function (r) {
+      if (state.role !== 'all' && r.role !== state.role) return false;
+      if (q) {
+        var hay = (r.content + ' ' + (r.tool_name || '') + ' ' + (r.tool_calls ? JSON.stringify(r.tool_calls) : '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    if (state.sort === 'newest') rows = rows.slice().reverse();
+    else if (state.sort === 'size') rows = rows.slice().sort(function (a, b) { return b.chars - a.chars; });
+    return rows;
+  }
+
+  function editorHtml(kind, id, text, hint, callId) {
+    return '<div class="space-y-2">' +
+      (hint ? '<div class="text-xs opacity-70">' + esc(hint) + '</div>' : '') +
+      // leading newline is swallowed by the HTML parser, so content that starts with "\n" survives
+      '<textarea class="textarea w-full font-mono text-sm" rows="14" dir="auto" data-ta="' + kind + '" data-id="' + id + '">\n' + esc(text) + '</textarea>' +
+      '<div class="flex gap-2">' +
+      '<button class="btn btn-sm btn-primary" data-act="' + (kind === 'args' ? 'saveargs' : 'save') + '" data-id="' + id + '"' + (callId ? ' data-call="' + esc(callId) + '"' : '') + '>💾 ذخیره</button>' +
+      '<button class="btn btn-sm" data-act="cancel" data-id="' + id + '">انصراف</button>' +
+      '</div></div>';
+  }
+
+  function toolCallHtml(row, call, editing) {
+    var fn = call.function || {};
+    var argsStr = typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments || {});
+    var isEd = editing && editing.kind === 'args' && editing.callId === call.id;
+    var h = '<div class="tc"><div class="flex flex-wrap items-center gap-2 text-xs mb-1">' +
+      '<span class="badge badge-outline" dir="ltr">🔧 ' + esc(fn.name || '?') + '</span>' +
+      '<span class="opacity-60" dir="ltr">' + esc(call.id || '') + '</span>' +
+      '<span class="badge badge-ghost">' + argsStr.length.toLocaleString('fa-IR') + ' کاراکتر</span>' +
+      '<span class="flex-1"></span>' +
+      '<button class="btn btn-xs" data-act="editargs" data-id="' + row.id + '" data-call="' + esc(call.id || '') + '">✏️ آرگومان‌ها</button>' +
+      '</div>';
+    if (isEd) {
+      h += editorHtml('args', row.id, prettyJson(argsStr), 'آرگومان‌ها باید یک شیء JSON معتبر باشند؛ هنگام ذخیره فشرده (minify) می‌شوند.', call.id);
+    } else {
+      h += '<div class="markdown-body">' + renderMd('c' + row.id + ':' + call.id, toolCallMd(call)) + '</div>';
+    }
+    return h + '</div>';
+  }
+
+  function cardHtml(row) {
+    var m = roleMeta(row.role);
+    var editing = (state.editing && state.editing.id === row.id) ? state.editing : null;
+    var expanded = state.expanded.has(row.id);
+    var rowWarns = state.warnings.filter(function (w) { return w.id === row.id; });
+    var h = '<article class="card card-border ' + m.card + (row.in_window ? '' : ' outside') + '"><div class="card-body p-3 gap-2">';
+
+    h += '<div class="flex flex-wrap items-center gap-2 text-xs">';
+    h += '<input type="checkbox" class="checkbox checkbox-sm" data-act="select" data-id="' + row.id + '"' + (state.selected.has(row.id) ? ' checked' : '') + '>';
+    h += '<span class="badge ' + m.badge + '">' + m.label + '</span>';
+    if (row.tool_name) h += '<span class="badge badge-outline" dir="ltr">' + esc(row.tool_name) + '</span>';
+    h += '<span class="opacity-60" dir="ltr">#' + row.id + '</span>';
+    h += '<span class="opacity-60">' + esc(fmtTime(row.ts)) + '</span>';
+    h += '<span class="badge ' + sizeBadge(row.chars) + '">' + row.chars.toLocaleString('fa-IR') + ' کاراکتر</span>';
+    if (!row.in_window) h += '<span class="badge badge-neutral">خارج از پنجره‌ی ارسال</span>';
+    if (rowWarns.length) {
+      h += '<span class="badge badge-warning" title="' + esc(rowWarns.map(function (w) { return w.message; }).join(' | ')) + '">⚠ ناسازگاری</span>';
+    }
+    h += '<span class="flex-1"></span>';
+    h += '<button class="btn btn-xs" data-act="edit" data-id="' + row.id + '">✏️ ویرایش</button>';
+    h += '<button class="btn btn-xs btn-error btn-outline" data-act="del" data-id="' + row.id + '">🗑 حذف</button>';
+    h += '</div>';
+
+    var inner = '';
+    if (editing && editing.kind === 'content') {
+      inner += editorHtml('content', row.id, row.content || '',
+        row.role === 'tool' ? 'محتوای نتیجه‌ی ابزار یک رشته‌ی JSON است؛ در صورت امکان معتبر نگهش دارید.' : '');
+    } else {
+      var md = rowMd(row);
+      if (md) inner += '<div class="markdown-body">' + renderMd('r' + row.id, md) + '</div>';
+    }
+    if (row.role === 'assistant' && Array.isArray(row.tool_calls)) {
+      row.tool_calls.forEach(function (c) { inner += toolCallHtml(row, c, editing); });
+    }
+    var hasMedia = Array.isArray(row.media_refs) && row.media_refs.length;
+    if (!inner && !hasMedia) inner = '<div class="opacity-60 text-sm">(خالی)</div>';
+
+    if (inner) {
+      if (!editing) {
+        h += '<div data-clampwrap="' + row.id + '" class="space-y-2' + (expanded ? '' : ' clamp') + '">' + inner + '</div>';
+        h += '<button class="btn btn-xs btn-ghost self-start hidden" data-act="toggle" data-id="' + row.id + '">' + (expanded ? 'جمع‌کردن' : 'نمایش کامل') + '</button>';
+      } else {
+        h += '<div class="space-y-2">' + inner + '</div>';
+      }
+    }
+
+    if (hasMedia) {
+      h += '<div class="flex flex-wrap gap-2">';
+      row.media_refs.forEach(function (ref, i) {
+        h += '<span class="badge badge-outline gap-2 text-xs">🖼 ' + esc(ref.kind || 'media') + (ref.mimeType ? ' · ' + esc(ref.mimeType) : '') +
+          '<button class="link" data-act="preview" data-id="' + row.id + '" data-i="' + i + '">پیش‌نمایش</button>' +
+          '<button class="link t-error" data-act="rmmedia" data-id="' + row.id + '" data-i="' + i + '">حذف</button></span>';
+      });
+      h += '</div>';
+    }
+
+    return h + '</div></article>';
+  }
+
+  // ---------- render ----------
+  function renderStats() {
+    var t = state.totals;
+    if (!t) { $('#stats').innerHTML = ''; return; }
+    function b(txt) { return '<span class="badge badge-ghost">' + esc(txt) + '</span>'; }
+    $('#stats').innerHTML =
+      b(t.rows.toLocaleString('fa-IR') + ' پیام ارسالی') +
+      b(t.chars.toLocaleString('fa-IR') + ' کاراکتر') +
+      b('≈ ' + t.approx_tokens.toLocaleString('fa-IR') + ' توکن (تخمینی)') +
+      (t.media ? b('🖼 ' + t.media.toLocaleString('fa-IR') + ' تصویر') : '') +
+      (state.sysChars ? b('پرامپت سیستم: ' + state.sysChars.toLocaleString('fa-IR') + ' کاراکتر') : '');
+  }
+
+  function renderWarnings() {
+    var w = state.warnings;
+    if (!w.length) { $('#warnings').innerHTML = ''; return; }
+    $('#warnings').innerHTML = '<div class="alert alert-warning"><div class="text-sm">' +
+      '<b>⚠ ' + w.length.toLocaleString('fa-IR') + ' ناسازگاری در جفت‌بودن فراخوانی/نتیجه‌ی ابزار پیدا شد.</b>' +
+      '<ul class="list-disc ps-5 text-xs">' + w.map(function (x) { return '<li>' + esc(x.message) + '</li>'; }).join('') + '</ul>' +
+      '<div class="text-xs mt-1">ممکن است مدل این تاریخچه را رد کند. پیام‌های علامت‌خورده را حذف کنید. اگر همین حالا یک نوبت ایجنت در حال اجراست، «فراخوانی بدون نتیجه» می‌تواند موقتی باشد.</div>' +
+      '</div></div>';
+  }
+
+  function updateSelUi() {
+    var n = state.selected.size;
+    var btn = $('#btnDelSel');
+    btn.disabled = n === 0;
+    btn.textContent = '🗑 حذف انتخاب‌شده‌ها (' + n.toLocaleString('fa-IR') + ')';
+  }
+
+  function renderList() {
+    var rows = visibleRows();
+    var shown = rows.slice(0, state.limit);
+    var list = $('#list');
+    list.innerHTML = shown.length ? shown.map(cardHtml).join('') : '<div class="text-center opacity-60 py-10">پیامی برای نمایش نیست.</div>';
+    list.querySelectorAll('.markdown-body').forEach(postProcess);
+    list.querySelectorAll('[data-clampwrap]').forEach(function (w) {
+      var id = w.getAttribute('data-clampwrap');
+      var btn = list.querySelector('[data-act="toggle"][data-id="' + id + '"]');
+      if (state.expanded.has(Number(id))) { if (btn) btn.classList.remove('hidden'); return; }
+      if (w.scrollHeight > w.clientHeight + 4) { if (btn) btn.classList.remove('hidden'); }
+      else w.classList.remove('clamp');
+    });
+    var more = $('#btnMore');
+    if (rows.length > shown.length) {
+      more.classList.remove('hidden');
+      more.textContent = 'نمایش بیشتر (' + (rows.length - shown.length).toLocaleString('fa-IR') + ' مورد دیگر)';
+    } else {
+      more.classList.add('hidden');
+    }
+  }
+
+  function render() { renderStats(); renderWarnings(); renderList(); updateSelUi(); }
+
+  // ---------- loading ----------
+  async function loadHistory() {
+    var y = window.scrollY;
+    var data = await api('/admin/api/history?scope=' + encodeURIComponent(state.scope));
+    state.rows = data.rows;
+    state.warnings = data.warnings;
+    state.totals = data.totals;
+    var ids = new Set(state.rows.map(function (r) { return r.id; }));
+    Array.from(state.selected).forEach(function (id) { if (!ids.has(id)) state.selected.delete(id); });
+    render();
+    window.scrollTo(0, y);
+  }
+
+  async function loadSystem() {
+    var data = await api('/admin/api/system-prompt');
+    state.sysText = data.text;
+    state.sysChars = data.chars;
+    renderStats();
+  }
+
+  async function refreshAll() {
+    state.editing = null;
+    try { await Promise.all([loadHistory(), loadSystem()]); } catch (e) { fail(e); }
+  }
+
+  // ---------- actions ----------
+  function cascadeInfo(row) {
+    if (row.role === 'assistant' && Array.isArray(row.tool_calls) && row.tool_calls.length) {
+      var ids = row.tool_calls.map(function (c) { return c.id; });
+      var n = state.rows.filter(function (r) { return r.role === 'tool' && ids.indexOf(r.tool_call_id) !== -1; }).length;
+      return '\n\nاین پیام ' + ids.length + ' فراخوانی ابزار دارد؛ ' + n + ' نتیجه‌ی ابزار مرتبط هم حذف می‌شود.';
+    }
+    if (row.role === 'tool') {
+      return '\n\nارجاع این نتیجه در پیام مدل هم حذف می‌شود (و اگر پیام مدل خالی بماند، آن هم حذف می‌شود).';
+    }
+    return '';
+  }
+
+  async function previewMedia(ref) {
+    var res = await fetch('/admin/api/media?file_id=' + encodeURIComponent(ref.fileId), { headers: { authorization: 'Bearer ' + getToken() } });
+    if (res.status === 401) { clearToken(); openTokenModal('توکن نامعتبر است.'); return; }
+    if (res.status === 404) { toast('این تصویر در کش نیست؛ هنگام ارسال بعدی دوباره از تلگرام گرفته می‌شود.', 'info'); return; }
+    if (!res.ok) { toast('خطا در دریافت تصویر', 'error'); return; }
+    var url = URL.createObjectURL(await res.blob());
+    $('#imgEl').src = url;
+    $('#imgModal').showModal();
+  }
+  $('#imgModal').addEventListener('close', function () {
+    var s = $('#imgEl').src;
+    if (s && s.indexOf('blob:') === 0) URL.revokeObjectURL(s);
+    $('#imgEl').removeAttribute('src');
+  });
+
+  async function doDelete(ids, confirmText) {
+    if (!confirm(confirmText)) return;
+    try {
+      var res = await api('/admin/api/history/delete', { method: 'POST', body: { ids: ids } });
+      res.deleted.forEach(function (id) { state.selected.delete(id); });
+      toast(res.deleted.length.toLocaleString('fa-IR') + ' پیام حذف شد.');
+      await loadHistory();
+    } catch (e) { fail(e); }
+  }
+
+  async function patch(id, body, okMsg) {
+    try {
+      await api('/admin/api/history/' + id, { method: 'PATCH', body: body });
+      state.editing = null;
+      toast(okMsg || 'ذخیره شد.');
+      await loadHistory();
+    } catch (e) { fail(e); }
+  }
+
+  $('#list').addEventListener('click', function (e) {
+    var t = e.target.closest('[data-act]');
+    if (!t) return;
+    var act = t.getAttribute('data-act');
+    if (act === 'select') return; // handled in 'change'
+    var id = Number(t.getAttribute('data-id'));
+    var row = findRow(id);
+
+    if (act === 'toggle') {
+      if (state.expanded.has(id)) state.expanded.delete(id); else state.expanded.add(id);
+      render();
+    } else if (act === 'edit') {
+      state.editing = { id: id, kind: 'content' };
+      renderList();
+      var ta = document.querySelector('[data-ta="content"][data-id="' + id + '"]');
+      if (ta) ta.focus();
+    } else if (act === 'editargs') {
+      state.editing = { id: id, kind: 'args', callId: t.getAttribute('data-call') };
+      renderList();
+    } else if (act === 'cancel') {
+      state.editing = null;
+      renderList();
+    } else if (act === 'save') {
+      var ta1 = document.querySelector('[data-ta="content"][data-id="' + id + '"]');
+      if (ta1) patch(id, { content: ta1.value });
+    } else if (act === 'saveargs') {
+      var ta2 = document.querySelector('[data-ta="args"][data-id="' + id + '"]');
+      if (!ta2) return;
+      try {
+        var p = JSON.parse(ta2.value);
+        if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('x');
+      } catch (err) { toast('آرگومان‌ها باید یک شیء JSON معتبر باشند.', 'error'); return; }
+      patch(id, { tool_call_id: t.getAttribute('data-call'), arguments: ta2.value });
+    } else if (act === 'del' && row) {
+      doDelete([id], 'پیام #' + id + ' حذف شود؟' + cascadeInfo(row));
+    } else if (act === 'preview' && row) {
+      var ref = row.media_refs && row.media_refs[Number(t.getAttribute('data-i'))];
+      if (ref && ref.fileId) previewMedia(ref).catch(fail);
+    } else if (act === 'rmmedia' && row) {
+      if (confirm('این تصویر از پیام کاربر حذف شود؟')) patch(id, { remove_media_index: Number(t.getAttribute('data-i')) }, 'تصویر حذف شد.');
+    }
+  });
+
+  $('#list').addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.getAttribute && t.getAttribute('data-act') === 'select') {
+      var id = Number(t.getAttribute('data-id'));
+      if (t.checked) state.selected.add(id); else state.selected.delete(id);
+      updateSelUi();
+    }
+  });
+
+  // ---------- toolbar ----------
+  $('#roleFilter').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-role]');
+    if (!b) return;
+    state.role = b.getAttribute('data-role');
+    state.limit = PAGE_SIZE;
+    $('#roleFilter').querySelectorAll('button').forEach(function (x) { x.classList.toggle('btn-active', x === b); });
+    renderList();
+  });
+
+  var qTimer = null;
+  $('#q').addEventListener('input', function (e) {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(function () { state.q = e.target.value; state.limit = PAGE_SIZE; renderList(); }, 200);
+  });
+  $('#sort').addEventListener('change', function (e) { state.sort = e.target.value; state.limit = PAGE_SIZE; renderList(); });
+  $('#scope').addEventListener('change', function (e) { state.scope = e.target.value; state.limit = PAGE_SIZE; loadHistory().catch(fail); });
+  $('#btnMore').addEventListener('click', function () { state.limit += PAGE_SIZE; renderList(); });
+
+  $('#btnSelVisible').addEventListener('click', function () {
+    visibleRows().forEach(function (r) { state.selected.add(r.id); });
+    renderList(); updateSelUi();
+  });
+  $('#btnClearSel').addEventListener('click', function () { state.selected.clear(); renderList(); updateSelUi(); });
+  $('#btnDelSel').addEventListener('click', function () {
+    var ids = Array.from(state.selected);
+    if (!ids.length) return;
+    doDelete(ids, ids.length + ' پیام انتخاب‌شده حذف شود؟\n\nنتیجه‌ها و فراخوانی‌های ابزار وابسته طبق قواعد جفت‌بودن خودکار حذف یا اصلاح می‌شوند.');
+  });
+
+  $('#btnRefresh').addEventListener('click', function () { refreshAll(); });
+  $('#btnSys').addEventListener('click', function () {
+    $('#sysInfo').textContent = state.sysChars.toLocaleString('fa-IR') + ' کاراکتر (≈ ' + Math.ceil(state.sysChars / 3.5).toLocaleString('fa-IR') + ' توکن). این بخش فقط خواندنی است؛ حافظه و یادداشت‌ها را از خود ایجنت یا بات تغییر بده.';
+    $('#sysText').textContent = state.sysText;
+    $('#sysModal').showModal();
+  });
+  $('#btnLogout').addEventListener('click', function () {
+    clearToken();
+    state.rows = []; state.sysText = '';
+    render();
+    openTokenModal('');
+  });
+
+  $('#tokenOk').addEventListener('click', submitToken);
+  $('#tokenInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitToken(); });
+  $('#tokenModal').addEventListener('cancel', function (e) { e.preventDefault(); }); // can't dismiss with ESC
+
+  // ---------- boot ----------
+  if (!getToken()) openTokenModal(''); else refreshAll();
+})();
+</script>
+</body>
+</html>

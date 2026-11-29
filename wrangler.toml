@@ -58,6 +58,9 @@ crons = ["*/5 * * * *"]
 [vars]
 AI_ROUTER_BASE_URL = "https://gemini-hermes-router.matghz24.workers.dev"
 
+[assets]
+directory = "./public"
+
 # ---------------------------------------------------------------------------
 # Secrets (set with `wrangler secret put`, never commit real values)
 # ---------------------------------------------------------------------------
@@ -70,3 +73,4 @@ AI_ROUTER_BASE_URL = "https://gemini-hermes-router.matghz24.workers.dev"
 # FIRECRAWL_API_KEY       -> for web_extract
 # YOUTUBE_API_KEY         -> removed
 # SERPER_API_KEY          -> for sandbox image search (imgsearch.py provisioning)
+# PANEL_TOKEN             -> توکن ورود به پنل تاریخچه (/panel)؛ حداقل ۳۲ کاراکتر تصادفی

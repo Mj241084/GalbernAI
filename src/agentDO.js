@@ -10,7 +10,7 @@ try {
     }
   };
 }
-import { applySafePatches, getDayWindow, shiftDayWindow } from "./util.js";
+import { applySafePatches, getDayWindow, shiftDayWindow, safeJsonParse, formatMessageTimestamp } from "./util.js";
 import { MAX_LOG_ROWS } from "./config.js";
 
 const MEDIA_GROUP_DEBOUNCE_MS = 1500;
@@ -311,6 +311,203 @@ export class AgentDO extends DurableObjectBase {
     // Cleanup cached media older than 4 days to prevent DO storage leaks
     const fourDaysAgo = Date.now() - 4 * 24 * 60 * 60 * 1000;
     this.ctx.storage.sql.exec(`DELETE FROM media_cache WHERE created_at < ?`, fourDaysAgo);
+  }
+
+  // -------------------------------------------------------------------
+  // Panel: history inspection & safe editing.
+  // All methods are synchronous (no await) => each call is atomic inside
+  // the single-threaded DO, and works unchanged under node:sqlite tests.
+  // -------------------------------------------------------------------
+
+  _messageRow(id) {
+    const row = rowsOf(this.ctx.storage.sql.exec(`SELECT * FROM messages WHERE id = ?`, id))[0];
+    if (!row) throw new Error(`پیام ${id} پیدا نشد.`);
+    return row;
+  }
+
+  listMessagesForPanel({ scope = "window" } = {}) {
+    const today = getDayWindow();
+    const yesterday = shiftDayWindow(today, -1);
+    const rows =
+      scope === "all"
+        ? rowsOf(this.ctx.storage.sql.exec(`SELECT * FROM messages ORDER BY ts ASC, id ASC`))
+        : this.getTodayAndYesterday();
+
+    const out = rows.map((r) => {
+      const toolCalls = safeJsonParse(r.tool_calls, null);
+      const mediaRefs = safeJsonParse(r.media_refs, null);
+      const content = r.content || "";
+      const stamp = formatMessageTimestamp(r.ts);
+      // "chars" mirrors exactly what buildHistoryMessages() sends as text.
+      let chars;
+      if (r.role === "user") {
+        chars = content ? stamp.length + 1 + content.length : stamp.length;
+      } else if (r.role === "assistant") {
+        chars = (content.trim() ? stamp.length + 1 + content.length : 0) + (toolCalls ? JSON.stringify(toolCalls).length : 0);
+      } else {
+        chars = content.length;
+      }
+      return {
+        id: r.id,
+        day_window: r.day_window,
+        role: r.role,
+        content,
+        tool_calls: Array.isArray(toolCalls) ? toolCalls : null,
+        tool_call_id: r.tool_call_id,
+        tool_name: r.tool_name,
+        media_refs: Array.isArray(mediaRefs) ? mediaRefs : null,
+        ts: r.ts,
+        chars,
+        in_window: r.day_window >= yesterday && r.day_window <= today,
+      };
+    });
+
+    const sent = out.filter((r) => r.in_window);
+
+    // Integrity warnings (only rows that are actually sent to the model).
+    const callIds = new Set();
+    const resultIds = new Set();
+    for (const r of sent) {
+      if (r.role === "assistant" && r.tool_calls) for (const c of r.tool_calls) if (c && c.id) callIds.add(c.id);
+      if (r.role === "tool" && r.tool_call_id) resultIds.add(r.tool_call_id);
+    }
+    const warnings = [];
+    for (const r of sent) {
+      if (r.role === "tool" && !callIds.has(r.tool_call_id)) {
+        warnings.push({
+          id: r.id,
+          kind: "orphan_tool_result",
+          message: `نتیجه‌ی ابزار #${r.id} فراخوانی متناظر در پیام مدل ندارد (مدل ممکن است ۴۰۰ بدهد).`,
+        });
+      }
+      if (r.role === "assistant" && r.tool_calls) {
+        for (const c of r.tool_calls) {
+          if (c && c.id && !resultIds.has(c.id)) {
+            warnings.push({
+              id: r.id,
+              kind: "call_without_result",
+              message: `فراخوانی «${(c.function && c.function.name) || "?"}» در پیام #${r.id} نتیجه ندارد.`,
+            });
+          }
+        }
+      }
+    }
+
+    const chars = sent.reduce((s, r) => s + r.chars, 0);
+    const media = sent.reduce(
+      (s, r) => s + (r.media_refs ? r.media_refs.filter((m) => m && m.kind === "image").length : 0),
+      0
+    );
+    return {
+      rows: out,
+      warnings,
+      totals: { rows: sent.length, chars, approx_tokens: Math.ceil(chars / 3.5), media },
+    };
+  }
+
+  updateMessageContent(id, content) {
+    if (typeof content !== "string") throw new Error("content باید رشته باشد.");
+    if (content.length > 200_000) throw new Error("حداکثر طول محتوا ۲۰۰ هزار کاراکتر است.");
+    const row = this._messageRow(id);
+    this.ctx.storage.sql.exec(`UPDATE messages SET content = ? WHERE id = ?`, content, id);
+    return { ok: true, id, role: row.role };
+  }
+
+  updateToolCallArguments(id, toolCallId, argumentsText) {
+    if (typeof argumentsText !== "string") throw new Error("arguments باید رشته‌ی JSON باشد.");
+    const row = this._messageRow(id);
+    if (row.role !== "assistant") throw new Error("فقط پیام‌های مدل tool_call دارند.");
+    const calls = safeJsonParse(row.tool_calls, null);
+    if (!Array.isArray(calls)) throw new Error("این پیام tool_call ندارد.");
+    const call = calls.find((c) => c && c.id === toolCallId);
+    if (!call) throw new Error(`tool_call با شناسه‌ی «${toolCallId}» پیدا نشد.`);
+    let parsed;
+    try {
+      parsed = JSON.parse(argumentsText);
+    } catch {
+      throw new Error("آرگومان‌ها JSON معتبر نیستند.");
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("آرگومان‌ها باید یک شیء JSON باشند.");
+    }
+    // Stored minified (smaller payload). Everything else on the call
+    // (id, type, extra_content.google.thought_signature) stays untouched.
+    call.function = { ...(call.function || {}), arguments: JSON.stringify(parsed) };
+    this.ctx.storage.sql.exec(`UPDATE messages SET tool_calls = ? WHERE id = ?`, JSON.stringify(calls), id);
+    return { ok: true, id, arguments_chars: call.function.arguments.length };
+  }
+
+  removeMediaRef(id, index) {
+    const row = this._messageRow(id);
+    const refs = safeJsonParse(row.media_refs, null);
+    if (!Array.isArray(refs) || !Number.isInteger(index) || index < 0 || index >= refs.length) {
+      throw new Error("اندیس رسانه نامعتبر است.");
+    }
+    refs.splice(index, 1);
+    this.ctx.storage.sql.exec(`UPDATE messages SET media_refs = ? WHERE id = ?`, refs.length ? JSON.stringify(refs) : null, id);
+    return { ok: true, id, remaining: refs.length };
+  }
+
+  /**
+   * Cascade rules (keep tool_call/tool_result pairing valid for Gemini):
+   *  - delete an assistant row  -> also delete every tool row answering its tool_calls
+   *  - delete a tool row        -> strip that call from its assistant row's tool_calls;
+   *                                if the assistant row is then empty (no text, no calls) delete it too
+   *  - user rows                -> deleted alone
+   */
+  deleteMessages(ids) {
+    const want = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (want.length === 0) throw new Error("ids باید آرایه‌ای غیرخالی از شناسه‌های معتبر باشد.");
+    if (want.length > 2000) throw new Error("حداکثر ۲۰۰۰ پیام در هر درخواست.");
+
+    const sql = this.ctx.storage.sql;
+    const toDelete = new Set();
+    const stripFrom = new Map(); // assistantRowId -> Set(tool_call_id)
+
+    for (const id of want) {
+      const row = rowsOf(sql.exec(`SELECT * FROM messages WHERE id = ?`, id))[0];
+      if (!row) continue;
+      toDelete.add(row.id);
+
+      if (row.role === "assistant") {
+        const callIds = (safeJsonParse(row.tool_calls, []) || []).map((c) => c && c.id).filter(Boolean);
+        if (callIds.length) {
+          const ph = callIds.map(() => "?").join(",");
+          for (const t of rowsOf(sql.exec(`SELECT id FROM messages WHERE role = 'tool' AND tool_call_id IN (${ph})`, ...callIds))) {
+            toDelete.add(t.id);
+          }
+        }
+      } else if (row.role === "tool" && row.tool_call_id) {
+        const owners = rowsOf(
+          sql.exec(`SELECT id, tool_calls FROM messages WHERE role = 'assistant' AND tool_calls LIKE ?`, `%${row.tool_call_id}%`)
+        );
+        for (const o of owners) {
+          const calls = safeJsonParse(o.tool_calls, []) || [];
+          if (calls.some((c) => c && c.id === row.tool_call_id)) {
+            if (!stripFrom.has(o.id)) stripFrom.set(o.id, new Set());
+            stripFrom.get(o.id).add(row.tool_call_id);
+          }
+        }
+      }
+    }
+
+    const stripped = [];
+    for (const [aid, idSet] of stripFrom) {
+      if (toDelete.has(aid)) continue;
+      const arow = rowsOf(sql.exec(`SELECT * FROM messages WHERE id = ?`, aid))[0];
+      if (!arow) continue;
+      const remaining = (safeJsonParse(arow.tool_calls, []) || []).filter((c) => !(c && idSet.has(c.id)));
+      const hasText = !!(arow.content && arow.content.trim());
+      if (remaining.length === 0 && !hasText) {
+        toDelete.add(aid);
+      } else {
+        sql.exec(`UPDATE messages SET tool_calls = ? WHERE id = ?`, remaining.length ? JSON.stringify(remaining) : null, aid);
+        stripped.push(aid);
+      }
+    }
+
+    for (const id of toDelete) sql.exec(`DELETE FROM messages WHERE id = ?`, id);
+    return { deleted: [...toDelete].sort((a, b) => a - b), stripped };
   }
 
   // -------------------------------------------------------------------

@@ -1,0 +1,10 @@
+# Copy to ".dev.vars" for local dev with `wrangler dev`. In production these
+# are set with `wrangler secret put <NAME>`, NOT with this file.
+
+AI_ROUTER_PROXY_TOKEN=change-me
+TELEGRAM_BOT_TOKEN=123456:ABC-change-me
+TELEGRAM_OWNER_CHAT_ID=change-me
+TELEGRAM_WEBHOOK_SECRET=change-me-optional
+TAVILY_API_KEY=tvly-change-me
+FIRECRAWL_API_KEY=fc-change-me
+PANEL_TOKEN=change-me-long-random-at-least-32-chars
