@@ -179,7 +179,7 @@ function assertNoNumberPrefixLeak(text, fieldName) {
 /**
  * Applies a list of patch operations atomically to `originalText`.
  * Each op is either:
- *   1) { old_text, new_text }  (exact unique match, Claude Code str_replace style)
+ *   1) { old_text, new_text, replace_all? }  (exact match; unique unless replace_all === true)
  *   2) { start_line, end_line, expected_first_line, new_text } (1-based inclusive line range + anchor guard)
  */
 export function applySafePatches(originalText, ops) {
@@ -188,6 +188,7 @@ export function applySafePatches(originalText, ops) {
   }
   let current = String(originalText ?? "");
   let lastEditCenterLine = 1;
+  let replacements = 0;
 
   for (const op of ops) {
     assertNoNumberPrefixLeak(op.new_text, "new_text");
@@ -200,12 +201,19 @@ export function applySafePatches(originalText, ops) {
       if (firstIdx === -1) {
         throw new Error(`old_text در متن پیدا نشد. اول متن جدید را بخوان و دقیقاً کپی کن.`);
       }
-      const secondIdx = current.indexOf(needle, firstIdx + 1);
-      if (secondIdx !== -1) {
-        throw new Error(`old_text بیش از یک بار پیدا شد. ۱-۲ خط قبل یا بعدش را هم اضافه کن تا یکتا شود.`);
-      }
       const replacement = String(op.new_text ?? "");
-      current = current.slice(0, firstIdx) + replacement + current.slice(firstIdx + needle.length);
+      if (op.replace_all === true) {
+        const parts = current.split(needle);
+        replacements += parts.length - 1;
+        current = parts.join(replacement);
+      } else {
+        const secondIdx = current.indexOf(needle, firstIdx + 1);
+        if (secondIdx !== -1) {
+          throw new Error(`old_text بیش از یک بار پیدا شد. ۱-۲ خط قبل یا بعدش را هم اضافه کن تا یکتا شود (یا replace_all:true بده).`);
+        }
+        current = current.slice(0, firstIdx) + replacement + current.slice(firstIdx + needle.length);
+        replacements += 1;
+      }
       lastEditCenterLine = current.slice(0, firstIdx).split("\n").length;
       continue;
     }
@@ -237,6 +245,7 @@ export function applySafePatches(originalText, ops) {
       lines.splice(start - 1, end - start + 1, ...replacementLines);
       current = lines.join("\n");
       lastEditCenterLine = start;
+      replacements += 1;
       continue;
     }
 
@@ -252,5 +261,5 @@ export function applySafePatches(originalText, ops) {
     .map((l, i) => `${from + i + 1} | ${l}`)
     .join("\n");
 
-  return { text: current, lineCount: resultLines.length, preview };
+  return { text: current, lineCount: resultLines.length, preview, replacements };
 }

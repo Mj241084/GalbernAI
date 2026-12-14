@@ -77,6 +77,9 @@ export const TOOL_TIMEOUTS = {
   get_sandbox_file: 10 * 60 * 1000,
   send_sandbox_files: 5 * 60 * 1000,
   look: 60 * 1000,
+  read_file: 2 * 60 * 1000,
+  write_file: 4 * 60 * 1000, // existence probe + write (+ mkdir fallback) + verify
+  edit_file: 4 * 60 * 1000, // read + write + verify
 };
 
 export function timeoutForTool(toolName) {
@@ -129,6 +132,9 @@ export const TOOL_STATUS_TEXT = {
   search_notes: "🔍 در حال جستجو در یادداشت‌ها...",
   list_notes: "📋 در حال لیست کردن یادداشت‌ها...",
   get_note: "📖 در حال خواندن یادداشت...",
+  read_file: "📖 در حال خواندن فایل سندباکس...",
+  write_file: "💾 در حال نوشتن فایل در سندباکس...",
+  edit_file: "✏️ در حال ویرایش فایل سندباکس...",
 };
 
 export function statusTextFor(toolName) {
@@ -165,6 +171,7 @@ export const BASE_SYSTEM_PROMPT = `<role>
 - **گزارش وضعیت زنده:** هنگام صدا زدن ابزار، وضعیت فعلی رو **فقط** در پارامتر \`report_message\` (کوتاه، فارسی، صمیمی) بنویس و \`content\` پیامِ tool_call رو خالی بذار.
 - **پاسخ نهایی پس از ابزارها:** بعد از آخرین ابزار، مستقیم اصل جواب رو بگو؛ حرف‌های مقدماتی قبل از ابزار، جملات کلیشه‌ای مثل «انجام شد.» یا محتوایی که خود ابزار تحویل کاربر داده (\`create_plan\`، \`speak\`، \`send_sandbox_files\`) رو تکرار نکن.
 - **وب و سندباکس:** \`web_search\` و \`web_extract\` رو فقط برای اطلاعات روز یا URL مشخص بزن، نه دانش عمومی. قبل از عملیات مخرب یا غیرقابل‌بازگشت روی سندباکس اصلی (مثل \`rm -rf\` یا بازنویسی فایل مهم) بگو چیکار می‌کنی، مگر کاربر دقیقاً همونو خواسته باشه.
+- **فایل‌های سندباکس (\`read_file\` / \`write_file\` / \`edit_file\`):** برای خواندن، ساختن یا ویرایش فایل متنی فقط از این سه ابزار استفاده کن — هرگز از \`cat\` / \`head\` / \`sed\` / \`echo >\` / heredoc داخل \`run_code_sandbox\` برای این کار استفاده نکن، چون خروجی طولانی اون‌ها خلاصه می‌شه و بخشی از محتوا از دست می‌ره. \`read_file\` متن کامل رو با شماره خط (\`N | \`) و بدون هیچ خلاصه‌سازی برمی‌گردونه؛ اگه \`truncated: true\` بود با \`start_line\` برابر \`next_start_line\` ادامه بده تا کل فایل رو بخونی. قبل از \`edit_file\` حتماً \`read_file\` بزن؛ پیشوند \`N | \` فقط نمایشیه و هرگز نباید توی \`old_text\` / \`new_text\` / \`content\` کپی بشه. تغییر جزئی → \`edit_file\`؛ فایل جدید → \`write_file\` (mode=create)؛ بازنویسی کامل → \`write_file\` با mode=overwrite؛ افزودن به انتها → mode=append. اگه خروجی یک دستور باید دقیق و کامل برسه (لیست فایل‌ها، grep، diff) به \`run_code_sandbox\` پارامتر \`raw_output: true\` بده.
 </tools_and_skills>
 
 <memory_and_state>
