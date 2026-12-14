@@ -7,11 +7,12 @@ import * as skills from "./skills.js";
 import * as notes from "./notes.js";
 import * as sandbox from "./sandbox.js";
 import * as vision from "./vision.js";
+import * as files from "./files.js";
 import { timeoutForTool } from "../config.js";
 import { withTimeout } from "../util.js";
 import { sendOwnerAlert } from "../telegram.js";
 
-const MODULES = [todos, plan, memory, web, tts, skills, notes, sandbox, vision];
+const MODULES = [todos, plan, memory, web, tts, skills, notes, sandbox, vision, files];
 
 export function allToolDefinitions() {
   const rawDefs = MODULES.flatMap((m) => m.definitions);

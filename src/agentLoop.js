@@ -276,6 +276,7 @@ function fallbackReport(toolName, args) {
   if (toolName === "web_search") return `جستجو: ${args.query || ""}`;
   if (toolName === "web_extract") return `استخراج: ${args.url || ""}`;
   if (toolName === "get_sandbox_file") return `فایل: ${args.path || ""}`;
+  if (toolName === "read_file" || toolName === "write_file" || toolName === "edit_file") return `فایل: ${args.path || ""}`;
   return null;
 }
 
@@ -373,6 +374,35 @@ ${combined}`;
   }
 
   return resultPayload;
+}
+
+// Deterministic cap for run_code_sandbox({ raw_output: true }). NEVER calls an LLM.
+// Only streams longer than maxChars are cut (head 60% + tail 40% + an explicit marker).
+export const RAW_OUTPUT_MAX_CHARS = 150_000;
+export function capRawSandboxResult(payload, maxChars = RAW_OUTPUT_MAX_CHARS) {
+  if (!payload?.ok) return payload;
+  const cap = (value) => {
+    const s = String(value || "");
+    if (s.length <= maxChars) return { text: s, cut: 0 };
+    const head = Math.floor(maxChars * 0.6);
+    const tail = maxChars - head;
+    const cut = s.length - head - tail;
+    return {
+      text: `${s.slice(0, head)}\n[... ${cut} کاراکتر وسط خروجی حذف شد (سقف raw_output برای هر stream برابر ${maxChars} کاراکتر است) ...]\n${s.slice(s.length - tail)}`,
+      cut,
+    };
+  };
+  const out = cap(payload.stdout);
+  const err = cap(payload.stderr);
+  if (!out.cut && !err.cut) return { ...payload, raw: true };
+  return {
+    ...payload,
+    stdout: out.text,
+    stderr: err.text,
+    raw: true,
+    truncated_raw: true,
+    original_length: String(payload.stdout || "").length + String(payload.stderr || "").length,
+  };
 }
 
 // ===========================================================================
@@ -557,7 +587,9 @@ export async function runAgentTurnLocked({ env, ctx, stub, chatId, trigger, dedu
         try {
           resultPayload = await dispatchTool(toolName, args, toolContext);
           if (toolName === "run_code_sandbox") {
-            resultPayload = await compressSandboxResult(env, resultPayload);
+            resultPayload = args.raw_output === true
+              ? capRawSandboxResult(resultPayload)
+              : await compressSandboxResult(env, resultPayload);
           }
         } catch (err) {
           resultPayload = { ok: false, error: String(err.message || err) };

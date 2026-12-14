@@ -7,7 +7,11 @@ export const definitions = [
     type: "function",
     function: {
       name: "run_code_sandbox",
-      description: "کدهای برنامه‌نویسی (Python, Node.js, Bash) را در یک محیط لینوکس امن و کاملاً ایزوله (Sandbox) اجرا می‌کند و خروجی متنی (stdout/stderr) را برمی‌گرداند.",
+      description:
+        "کدهای برنامه‌نویسی (Python, Node.js, Bash) را در یک محیط لینوکس امن و کاملاً ایزوله (Sandbox) اجرا می‌کند و خروجی متنی (stdout/stderr) را برمی‌گرداند. " +
+        "خروجی‌های طولانی به‌صورت پیش‌فرض با یک مدل کوچک فشرده/خلاصه می‌شوند. " +
+        "WHEN NOT TO USE: برای خواندن/نوشتن/ویرایش فایل متنی از cat/head/sed/echo/heredoc استفاده نکن — از read_file / write_file / edit_file استفاده کن (آن‌ها هیچ‌وقت خلاصه نمی‌شوند). " +
+        "اگر خروجی یک دستور باید دقیق و کامل برسد (مثل ls -R، grep، diff) پارامتر raw_output:true بده.",
       parameters: {
         type: "object",
         properties: {
@@ -23,6 +27,10 @@ export const definitions = [
           sandbox_code: {
             type: "string",
             description: "کد یا شناسه‌ی سندباکس که می‌خواهید کد در آن اجرا شود (اختیاری - در صورت فرستاده نشدن، در سندباکس پیش‌فرض/اصلی اجرا می‌شود)"
+          },
+          raw_output: {
+            type: "boolean",
+            description: "اگر true باشد خروجی هرگز خلاصه نمی‌شود و دقیقاً همان‌طور که هست برمی‌گردد (فقط اگر هر stream بیش از ۱۵۰ هزار کاراکتر باشد، وسطش با یک نشانه‌ی صریح بریده می‌شود). پیش‌فرض false."
           }
         },
         required: ["language", "code"]
@@ -120,7 +128,7 @@ export function mimeFromExtension(path) {
   return mimeMap[extension] || "application/octet-stream";
 }
 
-async function resolveVmId(stub, sandboxCode) {
+export async function resolveVmId(stub, sandboxCode) {
   const sandbox = sandboxCode ? await stub.getSandboxByCode(sandboxCode) : await stub.getMainSandbox();
   if (!sandbox) {
     throw new Error(sandboxCode ? `سندباکسی با کد «${sandboxCode}» پیدا نشد.` : "هیچ سندباکس اصلی/پیش‌فرضی ثبت نشده است.");

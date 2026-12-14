@@ -240,6 +240,8 @@
         var v = parsed[k];
         if ((k === 'stdout' || k === 'stderr') && typeof v === 'string') {
           if (v.trim()) parts.push('**' + k + '**\n\n' + fence(v, ''));
+        } else if ((k === 'content' || k === 'preview') && typeof v === 'string' && typeof parsed.path === 'string') {
+          if (v.length) parts.push('**' + k + '**\n\n' + fence(v, ''));
         } else if (k === 'markdown' && typeof v === 'string') {
           parts.push('**markdown**\n\n' + fence(v, 'markdown'));
         } else {
@@ -262,6 +264,7 @@
     Object.keys(args).forEach(function (k) {
       var v = args[k];
       if (k === 'code' && typeof v === 'string') parts.push(fence(v, String(args.language || '')));
+      else if (k === 'content' && typeof v === 'string' && typeof args.path === 'string') parts.push(fence(v, extOf(args.path)));
       else if (!(k === 'language' && typeof args.code === 'string')) rest[k] = v;
     });
     if (Object.keys(rest).length) parts.push(fence(JSON.stringify(rest, null, 2), 'json'));
@@ -273,6 +276,7 @@
   }
 
   function prettyJson(s) { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { return s; } }
+  function extOf(p) { var m = /\.([A-Za-z0-9]+)$/.exec(String(p || '')); return m ? m[1].toLowerCase() : ''; }
 
   // ---------- view helpers ----------
   function fmtTime(ts) {
